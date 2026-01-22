@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 
 interface TrailPoint {
     x: number;
@@ -10,112 +10,190 @@ interface TrailPoint {
 }
 
 export default function CursorTrail() {
-    const [trail, setTrail] = useState<TrailPoint[]>([]);
-    const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const cursorRef = useRef<HTMLDivElement>(null);
+    const glowRef = useRef<HTMLDivElement>(null);
+    const trailRef = useRef<TrailPoint[]>([]);
+
+    // Use a ref to track if component is mounted to avoid setting state on unmounted component
+    // though we aren't using state, but good for cleanup
+    const requestRef = useRef<number>(0);
 
     useEffect(() => {
         let pointId = 0;
-        let animationFrame: number;
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext("2d");
+
+        if (!canvas || !ctx) return;
+
+        // Initialize canvas size
+        const resizeCanvas = () => {
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = window.innerWidth * dpr;
+            canvas.height = window.innerHeight * dpr;
+            ctx.scale(dpr, dpr);
+            canvas.style.width = `${window.innerWidth}px`;
+            canvas.style.height = `${window.innerHeight}px`;
+        };
+        resizeCanvas();
+        window.addEventListener("resize", resizeCanvas);
 
         const handleMouseMove = (e: MouseEvent) => {
-            setMousePos({ x: e.clientX, y: e.clientY });
+            // Update cursor and glow positions directly
+            if (cursorRef.current) {
+                cursorRef.current.style.left = `${e.clientX}px`;
+                cursorRef.current.style.top = `${e.clientY}px`;
+            }
+            if (glowRef.current) {
+                glowRef.current.style.left = `${e.clientX}px`;
+                glowRef.current.style.top = `${e.clientY}px`;
+            }
 
-            setTrail(prev => {
-                const newPoint = {
-                    x: e.clientX,
-                    y: e.clientY,
-                    id: pointId++,
-                    timestamp: Date.now()
-                };
-                return [...prev.slice(-30), newPoint];
-            });
+            // Add point to trail
+            const newPoint = {
+                x: e.clientX,
+                y: e.clientY,
+                id: pointId++,
+                timestamp: Date.now()
+            };
+
+            // Keep a buffer of points. Original code kept last 30.
+            // We'll keep slightly more to be safe with the time-based filtering
+            const currentTrail = trailRef.current;
+            trailRef.current = [...currentTrail.slice(-30), newPoint];
+        };
+
+        const drawFlourish = (
+            ctx: CanvasRenderingContext2D,
+            x: number,
+            y: number,
+            scale: number,
+            rotation: number,
+            opacity: number
+        ) => {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rotation * Math.PI / 180);
+            ctx.scale(scale, scale);
+            ctx.globalAlpha = opacity;
+
+            // Draw centered at 0,0. Original SVG is 40x40, centered at 20,20.
+            // We translate by -20, -20.
+            ctx.translate(-20, -20);
+
+            // Path: M20,10 Q30,10 30,20 Q30,30 20,30 Q15,30 15,25 Q15,22 18,22 Q20,22 20,24
+            ctx.beginPath();
+            ctx.moveTo(20, 10);
+            ctx.quadraticCurveTo(30, 10, 30, 20);
+            ctx.quadraticCurveTo(30, 30, 20, 30);
+            ctx.quadraticCurveTo(15, 30, 15, 25);
+            ctx.quadraticCurveTo(15, 22, 18, 22);
+            ctx.quadraticCurveTo(20, 22, 20, 24);
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = "#A78BFA";
+            ctx.stroke();
+
+            // Circles
+            // cx="20" cy="20" r="3" fill="#EAEAEA" opacity="0.6"
+            ctx.beginPath();
+            ctx.arc(20, 20, 3, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(234, 234, 234, 0.6)"; // #EAEAEA is 234,234,234
+            ctx.fill();
+
+            // cx="25" cy="15" r="1.5" fill="#A78BFA"
+            ctx.beginPath();
+            ctx.arc(25, 15, 1.5, 0, Math.PI * 2);
+            ctx.fillStyle = "#A78BFA";
+            ctx.fill();
+
+            // cx="15" cy="25" r="1.5" fill="#A78BFA"
+            ctx.beginPath();
+            ctx.arc(15, 25, 1.5, 0, Math.PI * 2);
+            ctx.fillStyle = "#A78BFA";
+            ctx.fill();
+
+            ctx.restore();
         };
 
         const animate = () => {
-            setTrail(prev =>
-                prev.filter(p => Date.now() - p.timestamp < 1500)
-            );
-            animationFrame = requestAnimationFrame(animate);
+            const now = Date.now();
+
+            // Filter old points
+            trailRef.current = trailRef.current.filter(p => now - p.timestamp < 1500);
+
+            // Clear canvas
+            // Use clearRect with logical coordinates (since we scaled by dpr)
+            ctx.clearRect(0, 0, canvas.width / (window.devicePixelRatio || 1), canvas.height / (window.devicePixelRatio || 1));
+
+            const trail = trailRef.current;
+
+            // Draw trail
+            for (let i = 1; i < trail.length; i++) {
+                const point = trail[i];
+                const prevPoint = trail[i - 1];
+                const age = now - point.timestamp;
+
+                // Original logic: opacity = Math.max(0, 1 - age / 1500);
+                const opacity = Math.max(0, 1 - age / 1500);
+                // Original logic: scale = 0.5 + (1 - age / 1500) * 0.5;
+                const scale = 0.5 + (1 - age / 1500) * 0.5;
+
+                // Draw Curve
+                // The original code drew the curve relative to a bounding box.
+                // Global coordinates logic:
+                // Start: prevPoint
+                // End: point
+                // Control: (prevPoint + point)/2 + offset
+                // X Control: (prev.x + point.x)/2 + 20
+                // Y Control: (prev.y + point.y)/2 - 20
+
+                const controlX = (prevPoint.x + point.x) / 2 + 20;
+                const controlY = (prevPoint.y + point.y) / 2 - 20;
+
+                ctx.beginPath();
+                ctx.moveTo(prevPoint.x, prevPoint.y);
+                ctx.quadraticCurveTo(controlX, controlY, point.x, point.y);
+                ctx.strokeStyle = "#EAEAEA";
+                ctx.lineWidth = 2;
+                ctx.lineCap = "round";
+                ctx.globalAlpha = opacity * 0.6; // Original had opacity * 0.6
+                ctx.stroke();
+
+                // Draw Flourish
+                // Original: index % 3 === 0
+                // We use the current array index i
+                if (i % 3 === 0) {
+                    drawFlourish(ctx, point.x, point.y, scale, i * 45, opacity);
+                }
+            }
+
+            requestRef.current = requestAnimationFrame(animate);
         };
 
         window.addEventListener("mousemove", handleMouseMove);
-        animationFrame = requestAnimationFrame(animate);
+        requestRef.current = requestAnimationFrame(animate);
 
         return () => {
             window.removeEventListener("mousemove", handleMouseMove);
-            cancelAnimationFrame(animationFrame);
+            window.removeEventListener("resize", resizeCanvas);
+            cancelAnimationFrame(requestRef.current);
         };
     }, []);
 
     return (
         <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden">
-            {/* Flowing baroque trail */}
-            {trail.map((point, index) => {
-                if (index === 0) return null;
+            <canvas
+                ref={canvasRef}
+                className="absolute inset-0 block"
+            />
 
-                const prevPoint = trail[index - 1];
-                const age = Date.now() - point.timestamp;
-                const opacity = Math.max(0, 1 - age / 1500);
-                const scale = 0.5 + (1 - age / 1500) * 0.5;
-
-                return (
-                    <div key={point.id}>
-                        {/* Flowing curve between points */}
-                        <svg
-                            className="absolute"
-                            style={{
-                                left: Math.min(prevPoint.x, point.x) - 50,
-                                top: Math.min(prevPoint.y, point.y) - 50,
-                                width: Math.abs(point.x - prevPoint.x) + 100,
-                                height: Math.abs(point.y - prevPoint.y) + 100,
-                                opacity: opacity * 0.6,
-                            }}
-                        >
-                            <path
-                                d={`M ${prevPoint.x - Math.min(prevPoint.x, point.x) + 50} ${prevPoint.y - Math.min(prevPoint.y, point.y) + 50} 
-                    Q ${(prevPoint.x + point.x) / 2 - Math.min(prevPoint.x, point.x) + 50 + 20} ${(prevPoint.y + point.y) / 2 - Math.min(prevPoint.y, point.y) + 50 - 20} 
-                    ${point.x - Math.min(prevPoint.x, point.x) + 50} ${point.y - Math.min(prevPoint.y, point.y) + 50}`}
-                                stroke="#EAEAEA"
-                                strokeWidth="2"
-                                fill="none"
-                                strokeLinecap="round"
-                            />
-                        </svg>
-
-                        {/* Ornamental flourish at intervals */}
-                        {index % 3 === 0 && (
-                            <div
-                                className="absolute transition-all duration-300"
-                                style={{
-                                    left: point.x,
-                                    top: point.y,
-                                    transform: `translate(-50%, -50%) scale(${scale}) rotate(${index * 45}deg)`,
-                                    opacity: opacity,
-                                }}
-                            >
-                                <svg width="40" height="40" viewBox="0 0 40 40">
-                                    <path
-                                        d="M20,10 Q30,10 30,20 Q30,30 20,30 Q15,30 15,25 Q15,22 18,22 Q20,22 20,24"
-                                        stroke="#A78BFA"
-                                        strokeWidth="1.5"
-                                        fill="none"
-                                    />
-                                    <circle cx="20" cy="20" r="3" fill="#EAEAEA" opacity="0.6" />
-                                    <circle cx="25" cy="15" r="1.5" fill="#A78BFA" />
-                                    <circle cx="15" cy="25" r="1.5" fill="#A78BFA" />
-                                </svg>
-                            </div>
-                        )}
-                    </div>
-                );
-            })}
-
-            {/* Main cursor ornament */}
+            {/* Main cursor ornament - updated via ref */}
             <div
+                ref={cursorRef}
                 className="absolute transition-all duration-100"
                 style={{
-                    left: mousePos.x,
-                    top: mousePos.y,
+                    left: 0,
+                    top: 0,
                     transform: "translate(-50%, -50%)",
                 }}
             >
@@ -142,12 +220,13 @@ export default function CursorTrail() {
                 </svg>
             </div>
 
-            {/* Ambient glow */}
+            {/* Ambient glow - updated via ref */}
             <div
+                ref={glowRef}
                 className="absolute w-96 h-96 -translate-x-1/2 -translate-y-1/2 transition-all duration-200"
                 style={{
-                    left: mousePos.x,
-                    top: mousePos.y,
+                    left: 0,
+                    top: 0,
                     background: "radial-gradient(circle, rgba(129, 140, 248, 0.15), transparent 70%)",
                 }}
             />
