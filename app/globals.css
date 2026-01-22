@@ -2,13 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-<<<<<<< HEAD
-/* Smooth fonts */
-html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-
-/* Selection */
-::selection { background: rgba(34,211,238,0.25); }
-=======
 :root {
   /* Dark Theme */
   --background: #080808;
@@ -49,4 +42,3 @@ body {
 .animate-spin-slow {
   animation: spin-slow 8s linear infinite;
 }
->>>>>>> c3060f4 (Update portfolio with new visual assets and content)
