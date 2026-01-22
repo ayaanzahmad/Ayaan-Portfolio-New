@@ -2,6 +2,7 @@
 
 import { motion } from "framer-motion";
 import Link from "next/link";
+import Image from "next/image";
 import { projects } from "@/app/data";
 
 
@@ -49,12 +50,14 @@ export default function ProjectsPage() {
                         >
                             <Link href={`/projects/${project.id}`} className="block">
                                 <div className="mb-6 aspect-[4/3] w-full overflow-hidden rounded-sm bg-[#0F0F0F] border-2 border-[#262626] transition-all group-hover:border-[#EAEAEA] relative">
-                                    <div className="h-full w-full flex items-center justify-center text-[#262626] text-xs tracking-widest uppercase bg-[#080808]">
+                                    <div className="h-full w-full flex items-center justify-center text-[#262626] text-xs tracking-widest uppercase bg-[#080808] relative">
                                         {project.image && (project.image.includes('/') || project.image.includes('.')) ? (
-                                            <img
+                                            <Image
                                                 src={project.image}
                                                 alt={project.title}
-                                                className="w-full h-full object-contain p-4 transition-transform duration-500 group-hover:scale-105 rounded-xl"
+                                                fill
+                                                sizes="(max-width: 768px) 100vw, 50vw"
+                                                className="object-contain p-4 transition-transform duration-500 group-hover:scale-105 rounded-xl"
                                             />
                                         ) : (
                                             `Image ${project.image || project.id}`
